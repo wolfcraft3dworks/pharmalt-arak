@@ -1,0 +1,36 @@
+name: Napi árgyűjtés
+on:
+  # A napi futás a sikeres próba után kapcsolható be: a következő két sor elől a # törlendő.
+  # schedule:
+  #   - cron: "17 2 * * *"    # minden hajnalban, magyar idő szerint 3:17-kor (nyáron 4:17-kor)
+  push:                       # a gyűjtő módosításakor rövid próba
+    branches: [main]
+    paths: [gyujto.py, forrasok.json, torzs.json, .github/workflows/arak.yml]
+  workflow_dispatch:
+    inputs:
+      oldalak:
+        description: Legfeljebb ennyi oldal patikánként (teljes gyűjtés = 3500)
+        default: "100"
+permissions:
+  contents: write
+concurrency:
+  group: arak
+jobs:
+  gyujtes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m unittest -q teszt_gyujto
+      - run: python gyujto.py
+        env:
+          KERES_LIMIT: ${{ github.event_name == 'schedule' && '3500' || inputs.oldalak || '100' }}
+      - name: Mentés
+        run: |
+          git config user.name "PharmAlt árgyűjtő"
+          git config user.email "actions@users.noreply.github.com"
+          git add arak.json allapot.json JELENTES.md
+          git diff --cached --quiet || (git commit -m "Árak frissítése" && git pull --rebase && git push)

@@ -1,0 +1,381 @@
+"""PharmAlt – napi árgyűjtő. Csak a Python alapkönyvtárát használja.
+
+Végignézi a forrasok.json-ban bekapcsolt webpatikák nyilvános termékoldalait, és az arak.json-ba írja, melyik
+gyógyszer hol, mennyiért kapható. Betartja a robots.txt szabályait, megnevezi magát, lassan kér, és ha egy oldal
+elutasítja, aznap nem próbálkozik tovább.
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+import os
+import re
+import sys
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ElementTree
+from datetime import datetime, timedelta, timezone
+from html.parser import HTMLParser
+from pathlib import Path
+
+FOLDER = Path(__file__).parent
+DELAY = float(os.environ.get("SZUNET", "2"))                  # másodperc két kérés között
+MAX_REQUESTS = int(os.environ.get("KERES_LIMIT", "3500"))     # forrásonként és naponta, kb. két óra
+KEEP_DAYS = 15                                                # ennél régebben látott ár kikerül
+RECHECK_DAYS = 30                                             # nem gyógyszer oldalt ennyi naponta nézünk meg újra
+MAX_BYTES = 20_000_000
+
+
+class Refused(Exception):
+    """Az oldal elutasította vagy lassításra kérte a gyűjtőt."""
+
+
+# --------------------------------------------------------------------------- letöltés
+
+def user_agent() -> str:
+    repository = os.environ.get("GITHUB_REPOSITORY")
+    contact = f" (+https://github.com/{repository})" if repository else ""
+    return f"PharmAltArgyujto/1.0{contact}"
+
+
+class Robots:
+    """robots.txt: a leghosszabb illeszkedő szabály dönt, egyezésnél az engedély."""
+
+    def __init__(self, text: str):
+        self.rules: list[tuple[int, bool, re.Pattern]] = []
+        agents: list[str] = []
+        reading_agents = False
+        for line in text.splitlines():
+            key, _, value = line.split("#")[0].partition(":")
+            key, value = key.strip().lower(), value.strip()
+            if key == "user-agent":
+                agents = [*agents, value.lower()] if reading_agents else [value.lower()]
+                reading_agents = True
+            elif key in ("allow", "disallow"):
+                reading_agents = False
+                if value and any(agent == "*" or agent in "pharmaltargyujto" for agent in agents):
+                    pattern = "".join(".*" if ch == "*" else re.escape(ch) for ch in value.removesuffix("$"))
+                    self.rules.append((len(value), key == "allow", re.compile(pattern + ("$" if value.endswith("$") else ""))))
+            elif key:
+                reading_agents = False
+
+    def allows(self, url: str) -> bool:
+        parts = urllib.parse.urlsplit(url)
+        path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+        matching = [(length, allowed) for length, allowed, pattern in self.rules if pattern.match(path)]
+        return max(matching)[1] if matching else True
+
+
+class Client:
+    def __init__(self, delay: float = DELAY):
+        self.delay, self.last = delay, 0.0
+        self.count = 0
+
+    def get(self, url: str) -> bytes | None:
+        """Az oldal tartalma; None, ha az oldal nincs meg vagy átmenetileg nem elérhető."""
+        time.sleep(max(0.0, self.last + self.delay - time.monotonic()))
+        self.count += 1
+        request = urllib.request.Request(url, headers={"User-Agent": user_agent(), "Accept-Language": "hu"})
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                data = response.read(MAX_BYTES)
+        except urllib.error.HTTPError as error:
+            if error.code in (401, 403, 429, 503):
+                raise Refused(f"HTTP {error.code}") from error
+            return None
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            return None
+        finally:
+            self.last = time.monotonic()
+        return gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
+
+
+def sitemap_urls(client: Client, robots: Robots, url: str, depth: int = 0) -> list[str]:
+    data = client.get(url) if robots.allows(url) else None
+    if data is None or depth > 2:
+        return []
+    root = ElementTree.fromstring(data)
+    # A <loc> közvetlenül a <url>/<sitemap> alatt van; a képek <image:loc> címei nem kellenek.
+    found = [node.text.strip() for item in root for node in item if node.tag.endswith("}loc") and "image" not in node.tag and node.text]
+    if root.tag.endswith("sitemapindex"):
+        return [page for child in found for page in sitemap_urls(client, robots, child, depth + 1)]
+    return found
+
+
+# --------------------------------------------------------------------------- termékoldal
+
+class Page(HTMLParser):
+    """Egy termékoldal gépi adatai (meta, itemprop, schema.org) és látható szövege."""
+
+    def __init__(self, html: str):
+        super().__init__()
+        self.meta: dict[str, str] = {}
+        self.scripts: list[str] = []
+        self.text: list[str] = []
+        self.heading = ""
+        self._inside: list[str] = []
+        self.feed(html)
+        self.products = [item for script in self.scripts for item in _products(script)]
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        name = values.get("property") or values.get("name") or values.get("itemprop")
+        content = values.get("content") or values.get("href") if values.get("itemprop") else values.get("content")
+        if name and content:
+            self.meta.setdefault(name.lower().removeprefix("og:product:").removeprefix("product:"), content.strip())
+        if tag in ("script", "style", "h1", "noscript"):
+            self._inside.append("ld" if values.get("type") == "application/ld+json" else tag)
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style", "h1", "noscript") and self._inside:
+            self._inside.pop()
+
+    def handle_data(self, data):
+        inside = self._inside[-1] if self._inside else ""
+        if inside == "ld":
+            self.scripts.append(data)
+        elif inside not in ("script", "style") and data.strip():
+            self.text.append(data.strip())
+            if inside == "h1":
+                self.heading = f"{self.heading} {data.strip()}".strip()
+
+
+def _products(script: str) -> list[dict]:
+    try:
+        pending = [json.loads(script)]
+    except ValueError:
+        return []
+    found = []
+    while pending:
+        item = pending.pop()
+        if isinstance(item, list):
+            pending += item
+        elif isinstance(item, dict):
+            if item.get("@type") == "Product":
+                found.append(item)
+            pending += [item[key] for key in ("@graph", "hasVariant") if key in item]
+    return found
+
+
+def _price(value) -> int | None:
+    text = re.sub(r"[\s\u00a0]|Ft|HUF", "", str(value or ""))
+    if not re.fullmatch(r"\d+(?:[.,]\d{1,2})?", text):
+        return None
+    price = round(float(text.replace(",", ".")))
+    return price if 50 <= price <= 5_000_000 else None
+
+
+def _offers(product: dict) -> list[dict]:
+    offers = product.get("offers") or []
+    return [offer for offer in (offers if isinstance(offers, list) else [offers]) if isinstance(offer, dict)]
+
+
+def read_price(page: Page) -> int | None:
+    """Csak gépi adatból: a látható szövegben több ár is lehet (akciós, eredeti, ajánlott termék)."""
+    if page.meta.get("price:currency", page.meta.get("pricecurrency", "HUF")).upper() != "HUF":
+        return None
+    prices = {_price(offer.get("price") or offer.get("lowPrice")
+                     or next((p.get("price") for p in _as_list(offer.get("priceSpecification"))), None))
+              for product in page.products for offer in _offers(product)} - {None}
+    if len(prices) == 1:
+        return prices.pop()
+    return _price(page.meta.get("price:amount") or page.meta.get("price")) if not prices else None
+
+
+def _as_list(value) -> list[dict]:
+    return [item for item in (value if isinstance(value, list) else [value]) if isinstance(item, dict)]
+
+
+def read_stock(page: Page) -> bool | None:
+    """True: van, False: nincs, None: az oldal nem közli."""
+    values = [offer.get("availability") for product in page.products for offer in _offers(product)]
+    values.append(page.meta.get("availability"))
+    for value in filter(None, values):
+        key = re.sub(r"[^a-z]", "", str(value).lower().rsplit("/", 1)[-1])
+        if key in ("instock", "limitedavailability", "instoreonly", "onlineonly"):
+            return True
+        if key in ("outofstock", "soldout", "discontinued", "oos"):
+            return False
+    text = " ".join(page.text).lower()
+    if re.search(r"nincs (?:raktáron|készleten)|jelenleg nem (?:elérhető|rendelhető)|elfogyott", text):
+        return False
+    return True if re.search(r"\b(?:raktáron|készleten)\b", text) else None
+
+
+def registration(text: str) -> str | None:
+    """OGYI-T-24234 / 02 -> T24234/2: szóközök és vezető nullák nélkül összevethető."""
+    match = re.search(r"OGYI-(T|TE)-0*(\d+)\s*/\s*0*(\d+)", text)
+    return f"{match[1]}{match[2]}/{match[3]}" if match else None
+
+
+def read_registration(page: Page) -> str | None:
+    text = " ".join(page.text)
+    labelled = re.search(r"OGYI[ -]?(?:kód|szám|nyilvántartási szám)\s*:?\s*(OGYI-TE?-\d+\s*/\s*\d+)", text, re.IGNORECASE)
+    if labelled:
+        return registration(labelled[1])
+    # A betegtájékoztató minden kiszerelés számát felsorolja, ezért címke nélkül csak az egyetlen szám használható.
+    found = {registration(item) for item in re.findall(r"OGYI-TE?-\d+\s*/\s*\d+", text)}
+    return found.pop() if len(found) == 1 else None
+
+
+# --------------------------------------------------------------------------- párosítás a gyógyszertörzzsel
+
+def normalize(text: str) -> str:
+    text = "".join(ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch)).lower()
+    text = re.sub(r"(?<=\d),(?=\d)", ".", re.sub(r"(?<=[^\W\d])-(?=[^\W\d])", "", text))
+    text = re.sub(r"(?<!\d)\.|\.(?!\d)|[^\w.]|_", " ", text)
+    return " ".join(re.sub(r"(?<=\d)(?=[a-z])", " ", text).split())
+
+
+class Register:
+    """A torzs.json tételei: [TTT-kód, név, kiszerelés, egység, OGYI-szám, EAN, NEAK-ár]."""
+
+    def __init__(self, rows: list[list]):
+        self.by_registration: dict[str, list[str]] = {}
+        self.by_ean: dict[str, list[str]] = {}
+        self.by_name: dict[str, list[str]] = {}
+        self.official = {row[0]: row[6] for row in rows}
+        self.brands = set()
+        for code, name, size, unit, number, ean, _price_huf in rows:
+            if registration(number or ""):
+                self.by_registration.setdefault(registration(number), []).append(code)
+            if ean:
+                self.by_ean.setdefault(ean, []).append(code)
+            self.by_name.setdefault(f"{normalize(name)} {size:g} {unit}", []).append(code)
+            self.brands.add(normalize(name).split()[0])
+
+    def may_be_medicine(self, url: str) -> bool:
+        """A cím alapján előszűr, hogy ne kelljen minden kozmetikumot letölteni."""
+        words = normalize(urllib.parse.unquote(urllib.parse.urlsplit(url).path.rsplit("/", 1)[-1]).replace("-", " ").replace(".html", "")).split()
+        # ben-u-ron a címben három szó, a törzsben egy
+        return any("".join(words[:length]) in self.brands for length in range(1, 5))
+
+    def find(self, page: Page) -> list[str]:
+        """TTT-kódok; több is lehet, ha a törzs azonos kiszerelést többféle csomagolással is tartalmaz."""
+        number = read_registration(page)
+        if number:
+            return self.by_registration.get(number, [])
+        eans = {str(product.get(key)) for product in page.products for key in ("gtin13", "gtin", "gtin8") if product.get(key)}
+        eans |= set(re.findall(r"EAN\s*:?\s*(\d{13}|\d{8})\b", " ".join(page.text)))
+        if len(eans) == 1 and (codes := self.by_ean.get(eans.pop())):
+            return codes
+        name = normalize(page.heading or page.meta.get("og:title", ""))
+        name = re.sub(r"(?<= )(\d+) ?x$", r"\1 db", name)
+        name = re.sub(r" (\d+(?:\.\d+)?) (?:darab|tabletta|kapszula|filmtabletta)$", r" \1 db", name)
+        return self.by_name.get(name, [])
+
+
+# --------------------------------------------------------------------------- egy forrás
+
+def collect(name: str, source: dict, register: Register, state: dict, today: str, client: Client,
+            limit: int = MAX_REQUESTS) -> dict:
+    """state[cím] = [utolsó megtekintés, TTT-kódok, ár, készlet]. Visszaadja az összesítést."""
+    report = {"oldal": 0, "ár": 0, "ár nélküli oldal": 0, "gyanús ár": 0, "hiba": ""}
+    origin = source["oldal"].rstrip("/")
+    try:
+        data = client.get(f"{origin}/robots.txt")
+        if data is None:
+            report["hiba"] = "a robots.txt nem olvasható, ezért ma kimarad"
+            return report
+        robots = Robots(data.decode("utf-8", "replace"))
+        pages = [url for url in sitemap_urls(client, robots, source["oldalterkep"])
+                 if url.startswith(origin) and re.search(source["termek_minta"], url) and robots.allows(url)
+                 and register.may_be_medicine(url)]
+        if not pages:
+            report["hiba"] = "az oldaltérkép üres vagy nem olvasható"
+            return report
+        for url in state.keys() - set(pages):
+            del state[url]
+        recheck = (datetime.fromisoformat(today) - timedelta(days=RECHECK_DAYS)).date().isoformat()
+        # Elöl a már ismert gyógyszerek (a legrégebben látott az első), utána az új oldalak.
+        queue = sorted((url for url in dict.fromkeys(pages)
+                        if url not in state or state[url][1] or state[url][0] < recheck),
+                       key=lambda url: (not state.get(url, ["", []])[1], state.get(url, [""])[0]))
+        for url in queue[:max(0, limit - client.count)]:
+            data = client.get(url)
+            if data is None:
+                continue
+            report["oldal"] += 1
+            page = Page(data.decode("utf-8", "replace"))
+            codes, price = register.find(page), read_price(page)
+            if codes and price is None:
+                report["ár nélküli oldal"] += 1
+            official = next((register.official[code] for code in codes if register.official.get(code)), None)
+            if price and official and not official / 6 <= price <= official * 6:
+                report["gyanús ár"] += 1          # valószínűleg rossz párosítás vagy félreolvasott ár
+                price = None
+            state[url] = [today, codes, price, read_stock(page)]
+    except Refused as error:
+        report["hiba"] = f"az oldal elutasította a gyűjtőt ({error}), ma nem próbálkoztam tovább"
+    except ElementTree.ParseError:
+        report["hiba"] = "az oldaltérkép hibás"
+    report["ár"] = sum(1 for _day, codes, price, _stock in state.values() if codes and price)
+    return report
+
+
+def build_prices(sources: dict, states: dict, today: str) -> dict:
+    """Az alkalmazások által letöltött fájl: TTT-kód -> [[forrás, ár, készlet, nap, cím], …], ár szerint."""
+    oldest = (datetime.fromisoformat(today) - timedelta(days=KEEP_DAYS)).date().isoformat()
+    prices: dict[str, list] = {}
+    for name in sources:
+        best: dict[str, list] = {}
+        for url, (day, codes, price, stock) in states.get(name, {}).items():
+            if price and day >= oldest:
+                offer = [name, price, None if stock is None else int(stock), day, url]
+                for code in codes:            # patikánként egy ajánlat: elöl a kapható, azon belül az olcsóbb
+                    if code not in best or _rank(offer) < _rank(best[code]):
+                        best[code] = offer
+        for code, offer in best.items():
+            prices.setdefault(code, []).append(offer)
+    return {
+        "valtozat": 1, "keszult": today,
+        "forrasok": {name: {key: source[key] for key in ("nev", "oldal", "atvetel")} for name, source in sources.items()},
+        "arak": {code: sorted(offers, key=_rank) for code, offers in sorted(prices.items())},
+    }
+
+
+def _rank(offer: list) -> tuple:
+    return offer[2] == 0, offer[1]
+
+
+def summary(reports: dict, prices: dict, register: Register) -> str:
+    covered = prices["arak"].keys()
+    unpriced = [code for code, price in register.official.items() if not price]
+    lines = [f"# Árgyűjtés – {prices['keszult']}", "",
+             f"- **{len(covered)}** gyógyszernek van patikai ára",
+             f"- az ár nélküli {len(unpriced)} gyógyszerből **{sum(code in covered for code in unpriced)}** kapott árat", "",
+             "| Forrás | Megnézett oldal | Árral párosított oldal | Ár nem olvasható | Gyanús ár | Hiba |", "|---|---|---|---|---|---|"]
+    lines += [f"| {name} | {r['oldal']} | {r['ár']} | {r['ár nélküli oldal']} | {r['gyanús ár']} | {r['hiba'] or '–'} |"
+              for name, r in reports.items()]
+    return "\n".join(lines) + "\n"
+
+
+def main(folder: Path = FOLDER, delay: float = DELAY, today: str | None = None) -> int:
+    today = today or datetime.now(timezone.utc).date().isoformat()
+    sources = {name: source for name, source in json.loads((folder / "forrasok.json").read_text("utf-8")).items()
+               if source["bekapcsolva"]}
+    register = Register(json.loads((folder / "torzs.json").read_text("utf-8")))
+    state_file = folder / "allapot.json"
+    states = json.loads(state_file.read_text("utf-8")) if state_file.exists() else {}
+    states = {name: states.get(name, {}) for name in sources}       # kikapcsolt forrás adatai azonnal törlődnek
+    reports = {name: collect(name, source, register, states[name], today, Client(delay)) for name, source in sources.items()}
+    prices = build_prices(sources, states, today)
+    text = summary(reports, prices, register)
+    compact = {"ensure_ascii": False, "separators": (",", ":")}
+    state_file.write_text(json.dumps(states, **compact), "utf-8")
+    (folder / "arak.json").write_text(json.dumps(prices, **compact), "utf-8")
+    (folder / "JELENTES.md").write_text(text, "utf-8")
+    print(text)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as file:
+            file.write(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.exit(main())

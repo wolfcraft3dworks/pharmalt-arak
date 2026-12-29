@@ -1,0 +1,18 @@
+{
+  "patika24": {
+    "bekapcsolva": true,
+    "nev": "Patika24",
+    "oldal": "https://www.patika24.hu/",
+    "oldalterkep": "https://www.patika24.hu/sitemap.xml",
+    "termek_minta": "",
+    "atvetel": "Budapest és környéke, személyes átvétel"
+  },
+  "benu": {
+    "bekapcsolva": true,
+    "nev": "BENU",
+    "oldal": "https://benu.hu/",
+    "oldalterkep": "https://benu.hu/sitemap.xml",
+    "termek_minta": "^https://benu\\.hu/products/",
+    "atvetel": "országszerte, BENU gyógyszertárakban"
+  }
+}
