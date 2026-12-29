@@ -53,6 +53,53 @@ class PageTests(unittest.TestCase):
             with self.subTest(title=title):
                 self.assertEqual(self.register.find(g.Page(meta_page(title, 5949.0))), codes)
 
+    def test_only_the_product_name_counts_as_title(self):
+        page = g.Page(meta_page("Algopyrin 500 mg filmtabletta 30 db", 5949) + "<h1>Mit tartalmaz a csomagolás?</h1>")
+        self.assertEqual(self.register.find(page), ["2"])
+        data = json.dumps({"@type": "Product", "name": "Algopyrin 500 mg filmtabletta 30 db"})
+        self.assertEqual(self.register.find(g.Page(f'<h1>BENU</h1><script type="application/ld+json">{data}</script>')), ["2"])
+
+    def test_number_range_or_other_pack_in_the_leaflet_never_decides(self):
+        for leaflet in ("OGYI-T-24234/02-03", "OGYI-T-24234/02"):
+            with self.subTest(leaflet=leaflet):
+                page = g.Page(meta_page("Algopyrin fájdalomcsillapító 500mg filmtabletta 30x", 5949) + f"<p>{leaflet}</p>")
+                self.assertEqual(self.register.find(page), ["2"])
+
+    def test_family_number_with_pack_strength_form_and_brand(self):
+        register = g.Register([
+            ["1", "KETODEX 25 mg filmtabletta", 10, "db", "OGYI-T-08884/01", None, None],
+            ["2", "KETODEX 25 mg filmtabletta", 10, "db", "OGYI-T-08884/25", None, None],
+            ["3", "KETODEX 25 mg granulátum belsőleges oldathoz", 10, "db", "OGYI-T-08884/17", None, None],
+            ["4", "FLECTOR 10 mg/g gél", 100, "g", "OGYI-T-05033/02", None, None],
+            ["5", "FLECTOR EXTRA 10 mg/g gél", 100, "g", "OGYI-T-05033/12", None, None],
+            ["6", "KALOBA szirup", 100, "ml", "OGYI-TN-01/09", None, None],
+            ["7", "NUROFEN EPERÍZŰ 20 mg/ml belsőleges szuszpenzió", 100, "ml", "OGYI-T-06793/50", None, None],
+            ["8", "NUROFEN NARANCSÍZŰ 20 mg/ml belsőleges szuszpenzió", 100, "ml", "OGYI-T-06793/51", None, None],
+            ["9", "LECROLYN 40 mg/ml oldatos szemcsepp", 10, "ml", "OGYI-T-23368/04", None, None],
+            ["10", "METEOSPASMYL lágy kapszula", 30, "db", "OGYI-T-04539/03", None, None]])
+        for title, leaflet, codes in (
+                ("Ketodex 25 mg fájdalomcsillapító filmtabletta 10x", "OGYI-T-8884/01-05 OGYI-T-8884/24-28", ["1", "2"]),
+                ("Ketodex 25 mg fájdalomcsillapító filmtabletta 20x", "OGYI-T-8884/01-05", []),
+                ("Ketodex 50 mg fájdalomcsillapító filmtabletta 10x", "OGYI-T-8884/01-05", []),
+                ("Ketodex fájdalomcsillapító filmtabletta 10x", "OGYI-T-8884/01-05", []),
+                ("Flector Extra 10mg/g fájdalomcsillapító gél 100g", "OGYI-T-5033/11-12", ["5"]),
+                ("Flector 10mg/g fájdalomcsillapító gél 100g", "OGYI-T-5033/02", ["4"]),
+                ("Kaloba gyógynövényes szirup 100ml", "OGYI-TN-1/9", ["6"]),
+                ("Nurofen 20 mg/ml belsőleges szuszpenzió 100ml", "OGYI-T-6793/50", []),
+                ("Nurofen eperízű 20 mg/ml szuszpenzió 100ml", "OGYI-T-6793/50", ["7"]),
+                ("Lecrolyn 40mg/ml oldatos szemcsepp 1x10ml", "OGYI-T-23368/04", ["9"]),
+                ("Meteospasmyl kapszula 30x", "OGYI-T-4539/01-03", ["10"]),
+                ("Meteospasmyl kapszula 30x", "", []),
+                ("Meteospasmyl kapszula 30x", "OGYI-T-4539/01 OGYI-T-8884/01", [])):
+            with self.subTest(title=title, leaflet=leaflet):
+                self.assertEqual(register.find(g.Page(meta_page(title, 5949) + f"<p>{leaflet}</p>")), codes)
+
+    def test_stock_from_the_cart_area(self):
+        for text, stock in (("hozzáadás a kosárhoz", True), ("Nincs raktáron", False), ("Nem vásárolható!", False), ("", None)):
+            page = g.Page(f"<p>Raktáron</p><h1>X</h1><p>{text}</p><p>Ajánlott</p>" + ("<p>Nincs raktáron</p>" if text else ""))
+            with self.subTest(text=text):
+                self.assertIs(g.read_stock(page), stock)
+
     def test_price_and_stock_from_meta(self):
         page = g.Page(meta_page("X", "5949.0", "oos"))
         self.assertEqual((g.read_price(page), g.read_stock(page)), (5949, False))

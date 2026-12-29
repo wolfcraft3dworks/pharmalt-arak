@@ -7,7 +7,7 @@ alkalmazás az `arak.json` fájlt olvassa. A legutóbbi futás eredménye: `JELE
 - **Napi futás:** a sikeres próba után az `arak.yml` elején kapcsolható be. A 15 napja nem látott ár kikerül.
 - **Patika kikapcsolása** (például ha kérik): `forrasok.json`, a `bekapcsolva` értéke legyen `false`, majd indítsd el a gyűjtést. Az árai eltűnnek.
 - A gyűjtő betartja a robots.txt szabályait, két másodpercenként egy oldalt kér, megnevezi magát, és elutasításkor leáll.
-- A párosítás az OGYI-szám, a vonalkód, vagy a pontosan egyező név és kiszerelés alapján történik. Bizonytalan egyezésnél nem ír árat.
+- A párosítás a termék OGYI-száma, a vonalkód, vagy a név, a hatáserősség, a forma és a kiszerelés egyezése alapján történik. Bizonytalan egyezésnél nem ír árat.
 - A NEAK-árnál hatszor drágább vagy olcsóbb árat hibásnak tekinti, és kihagyja.
 
 Az árak tájékoztató jellegűek, a patika oldalán és a gyógyszertárban lévő ár az irányadó.

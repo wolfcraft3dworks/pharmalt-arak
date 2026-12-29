@@ -116,10 +116,14 @@ class Page(HTMLParser):
         self.meta: dict[str, str] = {}
         self.scripts: list[str] = []
         self.text: list[str] = []
-        self.heading = ""
+        self.after_heading = 0
+        self.headings: list[str] = []
         self._inside: list[str] = []
         self.feed(html)
         self.products = [item for script in self.scripts for item in _products(script)]
+        # A termék neve; a betegtájékoztatóban további h1 címsorok is lehetnek.
+        names = {str(product["name"]) for product in self.products if product.get("name")}
+        self.title = names.pop() if len(names) == 1 else next(filter(None, self.headings), self.meta.get("og:title", ""))
 
     def handle_starttag(self, tag, attrs):
         values = dict(attrs)
@@ -128,6 +132,8 @@ class Page(HTMLParser):
         if name and content:
             self.meta.setdefault(name.lower().removeprefix("og:product:").removeprefix("product:"), content.strip())
         if tag in ("script", "style", "h1", "noscript"):
+            if tag == "h1":
+                self.headings.append("")
             self._inside.append("ld" if values.get("type") == "application/ld+json" else tag)
 
     def handle_endtag(self, tag):
@@ -141,7 +147,8 @@ class Page(HTMLParser):
         elif inside not in ("script", "style") and data.strip():
             self.text.append(data.strip())
             if inside == "h1":
-                self.heading = f"{self.heading} {data.strip()}".strip()
+                self.after_heading = len(self.text)
+                self.headings[-1] = f"{self.headings[-1]} {data.strip()}".strip()
 
 
 def _products(script: str) -> list[dict]:
@@ -200,26 +207,27 @@ def read_stock(page: Page) -> bool | None:
             return True
         if key in ("outofstock", "soldout", "discontinued", "oos"):
             return False
-    text = " ".join(page.text).lower()
-    if re.search(r"nincs (?:raktáron|készleten)|jelenleg nem (?:elérhető|rendelhető)|elfogyott", text):
-        return False
-    return True if re.search(r"\b(?:raktáron|készleten)\b", text) else None
+    # A terméknév utáni első jelzés a terméké, a későbbiek már az ajánlott termékeké.
+    text = " ".join(page.text[page.after_heading:]).lower()
+    signal = re.search(r"(nincs (?:raktáron|készleten)|nem (?:vásárolható|elérhető|rendelhető)\s*!|jelenleg nem (?:elérhető|rendelhető)|elfogyott)"
+                       r"|hozzáadás a kosárhoz|\b(?:raktáron|készleten)\b", text)
+    return None if signal is None else signal[1] is None
+
+
+NUMBER = r"OGYI-(TN|TE|T)-0*(\d+)\s*/\s*0*(\d+)"
 
 
 def registration(text: str) -> str | None:
     """OGYI-T-24234 / 02 -> T24234/2: szóközök és vezető nullák nélkül összevethető."""
-    match = re.search(r"OGYI-(T|TE)-0*(\d+)\s*/\s*0*(\d+)", text)
+    match = re.search(NUMBER, text)
     return f"{match[1]}{match[2]}/{match[3]}" if match else None
 
 
 def read_registration(page: Page) -> str | None:
-    text = " ".join(page.text)
-    labelled = re.search(r"OGYI[ -]?(?:kód|szám|nyilvántartási szám)\s*:?\s*(OGYI-TE?-\d+\s*/\s*\d+)", text, re.IGNORECASE)
-    if labelled:
-        return registration(labelled[1])
-    # A betegtájékoztató minden kiszerelés számát felsorolja, ezért címke nélkül csak az egyetlen szám használható.
-    found = {registration(item) for item in re.findall(r"OGYI-TE?-\d+\s*/\s*\d+", text)}
-    return found.pop() if len(found) == 1 else None
+    """Csak a címkézett szám a terméké: a betegtájékoztató más kiszerelések számát vagy tartományt is írhat."""
+    labelled = re.search(r"OGYI[ -]?(?:kód|szám|nyilvántartási szám)\s*:?\s*(OGYI-T[EN]?-\d+\s*/\s*\d+)(?![\d-])",
+                         " ".join(page.text), re.IGNORECASE)
+    return registration(labelled[1]) if labelled else None
 
 
 # --------------------------------------------------------------------------- párosítás a gyógyszertörzzsel
@@ -231,6 +239,25 @@ def normalize(text: str) -> str:
     return " ".join(re.sub(r"(?<=\d)(?=[a-z])", " ", text).split())
 
 
+FORMS = ("tablett", "kapszula", "granulatum", "gel", "krem", "kenocs", "oldat", "szirup", "csepp", "spray", "por", "tapasz",
+         "lakk", "kup", "szuszpenzio", "gumi", "emulzio", "pasztilla", "hab", "pezsgo", "rago")
+
+
+def pack_title(title: str) -> str:
+    """A terméknév összevethető alakja, a végén a kiszereléssel: „… 20x”, „… 1x20ml” -> „… 20 db”, „… 20 ml”."""
+    name = re.sub(r"(?<= )(\d+(?:\.\d+)?) ?x$", r"\1 db", normalize(title))
+    name = re.sub(r" (\d+(?:\.\d+)?) (?:darab|tabletta|kapszula|filmtabletta)$", r" \1 db", name)
+    return re.sub(r" 1 ?x ?(?=\d+(?:\.\d+)? (?:ml|g|db)$)", " ", name)
+
+
+def _forms(name: str) -> set[str]:
+    return {form for form in FORMS if (re.search(rf"\b{form}\b", name) if form in ("por", "gel", "hab", "kup") else form in name)}
+
+
+def _numbers(name: str) -> list[float]:
+    return sorted(float(number) for number in re.findall(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])", name))
+
+
 class Register:
     """A torzs.json tételei: [TTT-kód, név, kiszerelés, egység, OGYI-szám, EAN, NEAK-ár]."""
 
@@ -240,9 +267,13 @@ class Register:
         self.by_name: dict[str, list[str]] = {}
         self.official = {row[0]: row[6] for row in rows}
         self.brands = set()
+        self.families: dict[str, list[tuple]] = {}
         for code, name, size, unit, number, ean, _price_huf in rows:
             if registration(number or ""):
                 self.by_registration.setdefault(registration(number), []).append(code)
+                brand = {word for part in name.split() if part.isupper() and part[0].isalpha() for word in normalize(part).split()}
+                self.families.setdefault(registration(number).split("/")[0], []).append(
+                    (code, brand, normalize(name), f"{size:g} {unit}"))
             if ean:
                 self.by_ean.setdefault(ean, []).append(code)
             self.by_name.setdefault(f"{normalize(name)} {size:g} {unit}", []).append(code)
@@ -263,10 +294,19 @@ class Register:
         eans |= set(re.findall(r"EAN\s*:?\s*(\d{13}|\d{8})\b", " ".join(page.text)))
         if len(eans) == 1 and (codes := self.by_ean.get(eans.pop())):
             return codes
-        name = normalize(page.heading or page.meta.get("og:title", ""))
-        name = re.sub(r"(?<= )(\d+) ?x$", r"\1 db", name)
-        name = re.sub(r" (\d+(?:\.\d+)?) (?:darab|tabletta|kapszula|filmtabletta)$", r" \1 db", name)
-        return self.by_name.get(name, [])
+        name = pack_title(page.title)
+        return self.by_name.get(name) or self._by_family(name, " ".join(page.text))
+
+    def _by_family(self, title: str, text: str) -> list[str]:
+        """A szám törzse adja a készítménycsaládot; a márkanév, a hatáserősség, a forma és a kiszerelés is egyezzen."""
+        found = {f"{kind}{number}" for kind, number, _pack in re.findall(NUMBER, text)}
+        family = self.families.get(found.pop(), []) if len(found) == 1 else []
+        known = {word for _code, brand, _name, _pack in family for word in brand}
+        words = set(title.split())
+        matching = [(code, name) for code, brand, name, pack in family
+                    if title.endswith(f" {pack}") and brand == words & known and _forms(name) == _forms(title)
+                    and _numbers(f"{name} {pack}") == _numbers(title)]
+        return [code for code, _name in matching] if len({name for _code, name in matching}) == 1 else []
 
 
 # --------------------------------------------------------------------------- egy forrás
