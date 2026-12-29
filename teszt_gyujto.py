@@ -94,6 +94,10 @@ class PageTests(unittest.TestCase):
             with self.subTest(title=title, leaflet=leaflet):
                 self.assertEqual(register.find(g.Page(meta_page(title, 5949) + f"<p>{leaflet}</p>")), codes)
 
+    def test_thousands_written_together_or_apart(self):
+        register = g.Register([["1", "VIGANTOL 20 000 NE/ml cseppek", 10, "ml", "OGYI-T-06311/01", None, None]])
+        self.assertEqual(register.find(g.Page(meta_page("Vigantol 20000 NE/ml cseppek 10ml", 1999))), ["1"])
+
     def test_stock_from_the_cart_area(self):
         for text, stock in (("hozzáadás a kosárhoz", True), ("Nincs raktáron", False), ("Nem vásárolható!", False), ("", None)):
             page = g.Page(f"<p>Raktáron</p><h1>X</h1><p>{text}</p><p>Ajánlott</p>" + ("<p>Nincs raktáron</p>" if text else ""))

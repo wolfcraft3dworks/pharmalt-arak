@@ -1,8 +1,7 @@
 name: Napi árgyűjtés
 on:
-  # A napi futás a sikeres próba után kapcsolható be: a következő két sor elől a # törlendő.
-  # schedule:
-  #   - cron: "17 2 * * *"    # minden hajnalban, magyar idő szerint 3:17-kor (nyáron 4:17-kor)
+  schedule:
+    - cron: "17 2 * * *"      # minden hajnalban, magyar idő szerint 3:17-kor (nyáron 4:17-kor)
   push:                       # a gyűjtő módosításakor rövid próba
     branches: [main]
     paths: [gyujto.py, forrasok.json, torzs.json, .github/workflows/arak.yml]

@@ -236,6 +236,7 @@ def normalize(text: str) -> str:
     text = "".join(ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch)).lower()
     text = re.sub(r"(?<=\d),(?=\d)", ".", re.sub(r"(?<=[^\W\d])-(?=[^\W\d])", "", text))
     text = re.sub(r"(?<!\d)\.|\.(?!\d)|[^\w.]|_", " ", text)
+    text = re.sub(r"\b(\d{1,3}) 000\b", r"\g<1>000", text)
     return " ".join(re.sub(r"(?<=\d)(?=[a-z])", " ", text).split())
 
 
