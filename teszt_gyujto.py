@@ -99,10 +99,36 @@ class PageTests(unittest.TestCase):
                 ("Nurofen eperízű 20 mg/ml szuszpenzió 100ml", "OGYI-T-6793/50", ["7"]),
                 ("Lecrolyn 40mg/ml oldatos szemcsepp 1x10ml", "OGYI-T-23368/04", ["9"]),
                 ("Meteospasmyl kapszula 30x", "OGYI-T-4539/01-03", ["10"]),
-                ("Meteospasmyl kapszula 30x", "", []),
-                ("Meteospasmyl kapszula 30x", "OGYI-T-4539/01 OGYI-T-8884/01", [])):
+                ("Meteospasmyl kapszula 30x", "", ["10"]),
+                ("Meteospasmyl kapszula 20x", "", [])):
             with self.subTest(title=title, leaflet=leaflet):
                 self.assertEqual(register.find(g.Page(meta_page(title, 5949) + f"<p>{leaflet}</p>")), codes)
+
+    def test_careful_match_when_the_shop_shortens_the_name(self):
+        register = g.Register([
+            ["1", "MALTOFER 10 mg/ml szirup", 150, "ml", "OGYI-T-05718/04", None, None],
+            ["2", "MALTOFER 50 mg/ml belsőleges oldatos cseppek", 30, "ml", "OGYI-T-05718/03", None, None],
+            ["3", "NOVORUFEN 400 mg belsőleges szuszpenzió tasakban", 240, "ml", "OGYI-T-01000/01", None, None],
+            ["4", "NOVORUFEN 100 mg belsőleges szuszpenzió tasakban", 100, "ml", "OGYI-T-01000/02", None, None],
+            ["5", "MAGNOSOLV granulátum", 50, "db", "OGYI-T-05334/04", None, None],
+            ["6", "CANESTEN KOMBI 200 mg hüvelytabletta és krém", 3, "db", "OGYI-T-08110/11", None, None],
+            ["7", "PARAMAX RAPID 500 mg tabletta", 20, "db", "OGYI-T-02000/01", None, None],
+            ["8", "PARAMAX RAPID 1000 mg tabletta", 20, "db", "OGYI-T-02000/02", None, None],
+            ["9", "DAEDALON végbélkúp", 10, "db", "OGYI-T-03208/01", None, None],
+            ["10", "SUPRADYN filmtabletta", 30, "db", "OGYI-T-04000/01", None, None],
+            ["11", "ADVIL ULTRA FORTE lágy kapszula", 20, "db", "OGYI-T-08476/07", None, None],
+            ["12", "FERRETAB FORTE PLUSZ C 202,8 mg/0,8 mg/100 mg kemény kapszula", 30, "db", "OGYI-T-23259/01", None, None]])
+        for title, codes in (
+                ("Maltofer szirup 150 ml", ["1"]), ("Novorufen 400 mg belsőleges szuszpenzió 24x10ml", ["3"]),
+                ("Magnosolv granulátum 50x6,1g", ["5"]), ("CANESTEN KOMBI 200 mg hüvelytabletta és krém 1 doboz", ["6"]),
+                ("Paramax Rapid tabletta 20x", []),                       # kétféle erősség is lehetne
+                ("DAEDALON KID 12,5 mg/5 ml belsőleges oldat 10 tasak", []), ("Daedalon végbélkúp gyermekeknek 10 db", []),
+                ("Supradyn Energia 50+ filmtabletta 30 db", []), ("Supradyn Energia filmtabletta 30 db", []),
+                ("Advil Ultra Forte 400 mg lágy kapszula 20x", ["11"]), ("Advil Ultra Forte lágy kapszula 30x", []),
+                ("Magnosolv Sport granulátum 50x", []), ("Maltofer szirup 100 ml", []),
+                ("Ferretab Forte Plusz C 202,8mg/0,8mg/100mg kapszula 30x", ["12"])):
+            with self.subTest(title=title):
+                self.assertEqual(register.find(g.Page(meta_page(title, 4490))), codes)
 
     def test_thousands_written_together_or_apart(self):
         register = g.Register([["1", "VIGANTOL 20 000 NE/ml cseppek", 10, "ml", "OGYI-T-06311/01", None, None]])

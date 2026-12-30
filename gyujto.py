@@ -260,6 +260,28 @@ def pack_title(title: str) -> str:
     return re.sub(r" 1 ?x ?(?=\d+(?:\.\d+)? (?:ml|g|db)$)", " ", name)
 
 
+def brand_words(name: str) -> set[str]:
+    """A törzsben a márkanév nagybetűs: „NUROFEN EPERÍZŰ 20 mg/ml …”"""
+    return {word for part in name.split() if part.isupper() and part[0].isalpha() for word in normalize(part).split()}
+
+
+# Szavak, amelyeket a patikák a hivatalos név mellé írnak, és nem jelentenek más készítményt.
+FILLER = {"mg", "g", "ml", "ne", "mcg", "belsoleges", "kulsoleges", "tablettak", "gyogyszer", "tasakban", "tasak", "x", "es", "alk", "alkalmazott"}
+
+
+def pack_choices(title: str) -> tuple[str, set[str] | None]:
+    """(név kiszerelés nélkül, lehetséges kiszerelések): „… 24x10 ml” 24 db vagy 240 ml; „… 1 doboz” ismeretlen: None."""
+    name = normalize(title)
+    if found := re.search(r" 1 doboz$", name):
+        return name[:found.start()], None
+    if found := re.search(r" (\d+(?:\.\d+)?) ?x ?(\d+(?:\.\d+)?) (ml|g|db)(?: tasak(?:ban)?)?$", name):
+        count, size = float(found[1]), float(found[2])
+        return name[:found.start()], {f"{count * size:g} {found[3]}"} | ({f"{count:g} db"} if found[3] != "db" else set())
+    if found := re.search(r" (\d+(?:\.\d+)?) ?(x|db|ml|g|darab|tasak)(?: tasakban)?$", name):
+        return name[:found.start()], {f"{float(found[1]):g} {found[2] if found[2] in ('ml', 'g') else 'db'}"}
+    return name, set()
+
+
 def _forms(name: str) -> set[str]:
     return {form for form in FORMS if (re.search(rf"\b{form}\b", name) if form in ("por", "gel", "hab", "kup") else form in name)}
 
@@ -278,13 +300,14 @@ class Register:
         self.official = {row[0]: row[6] for row in rows}
         self.brands = set()
         self.families: dict[str, list[tuple]] = {}
+        self.first_word: dict[str, list[tuple]] = {}
         same: dict[tuple, list[str]] = {}          # azonos név, kiszerelés és készítménycsalád: csak a csomagolás más
         for code, name, size, unit, number, ean, _price_huf in rows:
             if registration(number or ""):
                 self.by_registration.setdefault(registration(number), []).append(code)
-                brand = {word for part in name.split() if part.isupper() and part[0].isalpha() for word in normalize(part).split()}
                 self.families.setdefault(registration(number).split("/")[0], []).append(
-                    (code, brand, normalize(name), f"{size:g} {unit}"))
+                    (code, brand_words(name), normalize(name), f"{size:g} {unit}"))
+            self.first_word.setdefault(normalize(name).split()[0], []).append((code, brand_words(name), normalize(name), f"{size:g} {unit}"))
             if ean:
                 self.by_ean.setdefault(ean, []).append(code)
             self.by_name.setdefault(f"{normalize(name)} {size:g} {unit}", []).append(code)
@@ -310,10 +333,33 @@ class Register:
                 return self.by_registration[number]
             # Új vagy régi csomagolás száma: csak ugyanabban a készítménycsaládban, névre kereshető.
             own = {code for code, *_ in self.families.get(number.split("/")[0], [])}
-            return [code for code in self.by_name.get(name, []) if code in own] or self._by_family(name, [number.split("/")[0]])
+            return ([code for code in self.by_name.get(name, []) if code in own] or self._by_family(name, [number.split("/")[0]])
+                    or [code for code in self._careful(title) if code in own])
         if len(eans) == 1 and eans[0] in self.by_ean:
             return self.by_ean[eans[0]]
-        return self.by_name.get(name) or self._by_family(name, families)
+        return self.by_name.get(name) or self._by_family(name, families) or self._careful(title)
+
+    def _careful(self, title: str) -> list[str]:
+        """Rövidített vagy másképp írt patikai név. Csak akkor párosít, ha a márkanév teljes, nincs benne ismeretlen szó,
+        és a törzsben egyetlen gyógyszer felel meg neki."""
+        name, packs = pack_choices(title)
+        words = {word for word in name.split() if not re.fullmatch(r"[\d.]+", word)}
+        if not words:
+            return []
+        pool = self.first_word.get(name.split()[0], [])
+        numbers, matching = _numbers(name), []
+        for code, brand, full, size in pool:
+            full_words, strengths = set(full.split()), _numbers(full)
+            if not brand <= words or words - full_words - FILLER or _forms(name) - _forms(full):
+                continue
+            if numbers and strengths and numbers != strengths:
+                continue
+            matching.append((code, full, size, strengths))
+        if len({full for _code, full, _size, _strengths in matching}) != 1:
+            return []                                    # több erősség vagy forma is lehet
+        if packs is None:                                # „1 doboz”: csak ha egyetlen kiszerelése van
+            return [code for code, *_ in matching] if len({size for _code, _full, size, _s in matching}) == 1 else []
+        return [code for code, _full, size, _s in matching if size in packs]
 
     def _by_family(self, title: str, families: list[str]) -> list[str]:
         """A szám törzse adja a készítménycsaládot; a márkanév, a hatáserősség, a forma és a kiszerelés is egyezzen."""
