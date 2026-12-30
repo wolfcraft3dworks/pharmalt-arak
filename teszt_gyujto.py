@@ -147,6 +147,21 @@ class PageTests(unittest.TestCase):
     def test_price_is_never_read_from_visible_text(self):
         self.assertIsNone(g.read_price(g.Page("<h1>X</h1><p>3 190 Ft</p>")))
 
+    def test_price_with_dot_as_thousands_separator(self):
+        data = json.dumps({"@type": "Product", "name": "X", "offers": {"@type": "AggregateOffer", "lowPrice": "3.990", "highPrice": "3.990"}})
+        self.assertEqual(g.read_price(g.Page(f'<script type="application/ld+json">{data}</script>')), 3990)
+        self.assertEqual([g._price(value) for value in ("12.345.678", "1.190 Ft", "990.50", "99.5")], [None, 1190, 990, 100])
+
+    def test_pattern_and_code_of_a_source_without_machine_data(self):
+        source = {"ar_minta": r"font-size: 30px[^>]*>\s*([\d.]+)\s*Ft", "kod_minta": r"/(\d+)/adatlap$", "nev_vege": " Adatlap / Bolt"}
+        html = ('<title>ALGOPYRIN 20X Adatlap / Bolt</title><h1></h1><meta property="og:title" content="ALGOPYRIN 20X Adatlap / Bolt">'
+                '<span style="font-size: 30px; x">3.360 Ft</span><span class="ar">2.190 Ft</span>')
+        facts, price, _stock = g.read_page(html, "https://x.hu/2/adatlap", source)
+        self.assertEqual((facts[0], price, self.register.match(*facts)), ("ALGOPYRIN 20X", 3360, ["2"]))
+        self.assertIsNone(g.read_page("<h1>X</h1><b>990 Ft</b>", "https://x.hu/2/adatlap", source)[1])
+        for url, wanted in (("https://x.hu/2/adatlap", True), ("https://x.hu/0031002324764/adatlap", True), ("https://x.hu/8880000150521/adatlap", False)):
+            self.assertEqual(self.register.may_be_medicine(url, source["kod_minta"]), wanted)
+
     def test_different_variant_prices_are_not_guessed(self):
         data = json.dumps({"@type": "ProductGroup", "hasVariant": [
             {"@type": "Product", "offers": {"priceSpecification": [{"price": p}]}} for p in (100, 200)]})
@@ -167,7 +182,7 @@ class PageTests(unittest.TestCase):
 class SameProductTests(unittest.TestCase):
     def test_all_packagings_of_the_same_medicine_share_the_offers(self):
         register = g.Register(ROWS)
-        sources = {name: {"nev": name, "oldal": "", "atvetel": ""} for name in "ab"}
+        sources = {name: {"nev": name, "oldal": "", "atvetel": "", "megyek": ["Pest"] if name == "a" else None} for name in "ab"}
         states = {"a": {"u1": ["2027-01-01", ["3"], 1190, True]}, "b": {"u2": ["2027-01-01", ["4"], 749, True]}}
         prices = g.build_prices(sources, states, "2027-01-01", register)["arak"]
         self.assertEqual(prices["3"], [["b", 749, 1, "2027-01-01", "u2"], ["a", 1190, 1, "2027-01-01", "u1"]])

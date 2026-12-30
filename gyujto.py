@@ -171,6 +171,8 @@ def _products(script: str) -> list[dict]:
 
 def _price(value) -> int | None:
     text = re.sub(r"[\s\u00a0]|Ft|HUF", "", str(value or ""))
+    if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", text):                      # 3.990: ezres elválasztó, nem tizedes
+        text = text.replace(".", "")
     if not re.fullmatch(r"\d+(?:[.,]\d{1,2})?", text):
         return None
     price = round(float(text.replace(",", ".")))
@@ -237,6 +239,20 @@ def page_facts(page: Page) -> list:
     eans = {str(product.get(key)) for product in page.products for key in ("gtin13", "gtin", "gtin8") if product.get(key)}
     eans |= set(re.findall(r"EAN\s*:?\s*(\d{13}|\d{8})\b", text))
     return [page.title[:200], read_registration(page), sorted({f"{kind}{number}" for kind, number, _pack in re.findall(NUMBER, text)}), sorted(eans)]
+
+
+def read_page(html: str, url: str, source: dict) -> tuple[list, int | None, bool | None]:
+    """(az oldal adatai, ár, készlet); a forrás saját mintái ott kellenek, ahol az oldal nem ad szabványos gépi adatot."""
+    page = Page(html)
+    facts = page_facts(page)
+    facts[0] = facts[0].split(source.get("nev_vege") or "\n")[0].strip()
+    code = re.search(source["kod_minta"], url) if "kod_minta" in source else None
+    if code:
+        facts[3] = [code[1]]
+    if "ar_minta" in source:
+        found = re.search(source["ar_minta"], html)
+        return facts, _price(found[1]) if found else None, read_stock(page)
+    return facts, read_price(page), read_stock(page)
 
 
 # --------------------------------------------------------------------------- párosítás a gyógyszertörzzsel
@@ -308,6 +324,7 @@ class Register:
                 self.families.setdefault(registration(number).split("/")[0], []).append(
                     (code, brand_words(name), normalize(name), f"{size:g} {unit}"))
             self.first_word.setdefault(normalize(name).split()[0], []).append((code, brand_words(name), normalize(name), f"{size:g} {unit}"))
+            self.by_ean.setdefault(code, []).append(code)         # van patika, ahol a cím maga a TTT-kód
             if ean:
                 self.by_ean.setdefault(ean, []).append(code)
             self.by_name.setdefault(f"{normalize(name)} {size:g} {unit}", []).append(code)
@@ -316,8 +333,11 @@ class Register:
             same.setdefault((normalize(name), size, unit, family), []).append(code)
         self.same = {code: codes for codes in same.values() for code in codes}
 
-    def may_be_medicine(self, url: str) -> bool:
+    def may_be_medicine(self, url: str, code_pattern: str | None = None) -> bool:
         """A cím alapján előszűr, hogy ne kelljen minden kozmetikumot letölteni."""
+        if code_pattern:
+            code = re.search(code_pattern, url)
+            return bool(code) and (code[1] in self.by_ean or code[1].startswith("0031"))
         words = normalize(urllib.parse.unquote(urllib.parse.urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]).replace("-", " ").replace(".html", "")).split()
         if words and re.fullmatch(r"(?:cv)?\d{4,}|cv", words[0]):            # cikkszám a név előtt
             words = words[2 if words[0] == "cv" else 1:]
@@ -397,7 +417,7 @@ def collect(name: str, source: dict, register: Register, state: dict, today: str
         robots = Robots(data.decode("utf-8", "replace"))
         pages = [url for url in sitemap_urls(client, robots, source["oldalterkep"])
                  if url.startswith(origin) and re.search(source["termek_minta"], url) and robots.allows(url)
-                 and register.may_be_medicine(url)]
+                 and register.may_be_medicine(url, source.get("kod_minta"))]
         if not pages:
             report["hiba"] = "az oldaltérkép üres vagy nem olvasható"
             return report
@@ -413,8 +433,7 @@ def collect(name: str, source: dict, register: Register, state: dict, today: str
             if data is None:
                 continue
             report["oldal"] += 1
-            page = Page(data.decode("utf-8", "replace"))
-            facts, price = page_facts(page), read_price(page)
+            facts, price, stock = read_page(data.decode("utf-8", "replace"), url, source)
             codes = register.match(*facts)
             if codes and price is None:
                 report["ár nélküli oldal"] += 1
@@ -422,7 +441,7 @@ def collect(name: str, source: dict, register: Register, state: dict, today: str
             if price and official and not official / 6 <= price <= official * 6:
                 report["gyanús ár"] += 1          # valószínűleg rossz párosítás vagy félreolvasott ár
                 price = None
-            state[url] = [today, codes, price, read_stock(page), facts]
+            state[url] = [today, codes, price, stock, facts]
     except Refused as error:
         report["hiba"] = f"az oldal elutasította a gyűjtőt ({error}), ma nem próbálkoztam tovább"
     except ElementTree.ParseError:
@@ -447,7 +466,7 @@ def build_prices(sources: dict, states: dict, today: str, register: Register) ->
             prices.setdefault(code, []).append(offer)
     return {
         "valtozat": 1, "keszult": today,
-        "forrasok": {name: {key: source[key] for key in ("nev", "oldal", "atvetel")} for name, source in sources.items()},
+        "forrasok": {name: {key: source.get(key) for key in ("nev", "oldal", "atvetel", "megyek")} for name, source in sources.items()},
         "arak": {code: sorted(offers, key=_rank) for code, offers in sorted(prices.items())},
     }
 

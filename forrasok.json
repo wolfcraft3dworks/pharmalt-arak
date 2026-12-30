@@ -5,7 +5,11 @@
     "oldal": "https://www.patika24.hu/",
     "oldalterkep": "https://www.patika24.hu/sitemap.xml",
     "termek_minta": "^https://www\\.patika24\\.hu/(spd/|[^/]+$)",
-    "atvetel": "Budapest és környéke, személyes átvétel"
+    "atvetel": "Budapest és környéke, személyes átvétel",
+    "megyek": [
+      "Budapest",
+      "Pest"
+    ]
   },
   "benu": {
     "bekapcsolva": true,
@@ -13,7 +17,8 @@
     "oldal": "https://benu.hu/",
     "oldalterkep": "https://benu.hu/sitemap.xml",
     "termek_minta": "^https://benu\\.hu/products/",
-    "atvetel": "országszerte, BENU gyógyszertárakban"
+    "atvetel": "országszerte, BENU gyógyszertárakban",
+    "megyek": null
   },
   "medicinanet": {
     "bekapcsolva": true,
@@ -21,7 +26,11 @@
     "oldal": "https://www.medicinanet.hu/",
     "oldalterkep": "https://www.medicinanet.hu/sitemap.xml",
     "termek_minta": "^https://www\\.medicinanet\\.hu/(spd/|[^/]+$)",
-    "atvetel": "Budapest, Budaörs és Vác, személyes átvétel"
+    "atvetel": "Budapest, Budaörs és Vác, személyes átvétel",
+    "megyek": [
+      "Budapest",
+      "Pest"
+    ]
   },
   "kalmia": {
     "bekapcsolva": true,
@@ -29,7 +38,11 @@
     "oldal": "https://kalmia.hu/",
     "oldalterkep": "https://kalmia.hu/sitemap.xml",
     "termek_minta": "^https://kalmia\\.hu/(spd/|[^/]+$)",
-    "atvetel": "Budapest és környéke, házhozszállítás"
+    "atvetel": "Budapest és környéke, házhozszállítás",
+    "megyek": [
+      "Budapest",
+      "Pest"
+    ]
   },
   "patika1": {
     "bekapcsolva": true,
@@ -37,7 +50,10 @@
     "oldal": "https://patika1.hu/",
     "oldalterkep": "https://patika1.hu/sitemap.xml",
     "termek_minta": "^https://patika1\\.hu/(spd/|[^/]+$)",
-    "atvetel": "Hajdúböszörmény, személyes átvétel"
+    "atvetel": "Hajdúböszörmény, személyes átvétel",
+    "megyek": [
+      "Hajdú-Bihar"
+    ]
   },
   "aranyhajo": {
     "bekapcsolva": true,
@@ -45,7 +61,11 @@
     "oldal": "https://www.aranyhajo-patika.hu/",
     "oldalterkep": "https://www.aranyhajo-patika.hu/sitemap.xml",
     "termek_minta": "^https://www\\.aranyhajo-patika\\.hu/[^/]+$",
-    "atvetel": "Győr, személyes átvétel"
+    "atvetel": "Győr, személyes átvétel",
+    "megyek": [
+      "Győr-Moson-Sopron"
+    ],
+    "ar_minta": "\"event\":\"view_item\",\"ecommerce\":\\{\"currency\":\"HUF\",\"value\":\"([\\d.]+)\""
   },
   "tocos": {
     "bekapcsolva": true,
@@ -53,6 +73,48 @@
     "oldal": "https://tocospatika.hu/",
     "oldalterkep": "https://tocospatika.hu/sitemap.xml",
     "termek_minta": "^https://tocospatika\\.hu/adatlap/",
-    "atvetel": "Debrecen, házhozszállítás"
+    "atvetel": "Debrecen, házhozszállítás",
+    "megyek": [
+      "Hajdú-Bihar"
+    ]
+  },
+  "pirula": {
+    "bekapcsolva": true,
+    "nev": "PirulaPatika",
+    "oldal": "https://pirulapatika.hu/",
+    "oldalterkep": "https://pirulapatika.hu/sitemap.xml",
+    "termek_minta": "^https://pirulapatika\\.hu/\\d+/adatlap$",
+    "kod_minta": "/(\\d+)/adatlap$",
+    "ar_minta": "font-size: 30px[^>]*>\\s*([\\d. ]+)\\s*Ft",
+    "nev_vege": " Adatlap / PirulaPatika",
+    "atvetel": "Érd, Balatoni út 66.",
+    "megyek": [
+      "Budapest",
+      "Pest"
+    ]
+  },
+  "onlinepatikam": {
+    "bekapcsolva": true,
+    "nev": "onlinepatikam.hu",
+    "oldal": "https://onlinepatikam.hu/",
+    "oldalterkep": "https://onlinepatikam.hu/sitemap.xml",
+    "termek_minta": "^https://onlinepatikam\\.hu/[^/]+$",
+    "atvetel": "Budapest, személyes átvétel",
+    "megyek": [
+      "Budapest",
+      "Pest"
+    ]
+  },
+  "gondviseles": {
+    "bekapcsolva": true,
+    "nev": "Gondviselés Patika",
+    "oldal": "https://www.gondviselespatika.hu/",
+    "oldalterkep": "https://www.gondviselespatika.hu/sitemap.xml",
+    "termek_minta": "^https://www\\.gondviselespatika\\.hu/[^/]+$",
+    "atvetel": "Budaörs, személyes átvétel",
+    "megyek": [
+      "Budapest",
+      "Pest"
+    ]
   }
 }
