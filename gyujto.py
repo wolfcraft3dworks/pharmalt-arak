@@ -1,4 +1,4 @@
-"""PharmAlt – napi árgyűjtő. Csak a Python alapkönyvtárát használja.
+"""PharmAlt – heti árgyűjtő. Csak a Python alapkönyvtárát használja.
 
 Végignézi a forrasok.json-ban bekapcsolt webpatikák nyilvános termékoldalait, és az arak.json-ba írja, melyik
 gyógyszer hol, mennyiért kapható. Betartja a robots.txt szabályait, megnevezi magát, lassan kér, és ha egy oldal
@@ -25,7 +25,7 @@ from pathlib import Path
 
 FOLDER = Path(__file__).parent
 DELAY = float(os.environ.get("SZUNET", "2"))                  # másodperc két kérés között
-MAX_REQUESTS = int(os.environ.get("KERES_LIMIT", "3500"))     # forrásonként és naponta, kb. két óra
+MAX_REQUESTS = int(os.environ.get("KERES_LIMIT", "3500"))     # forrásonként és futásonként, kb. két óra
 KEEP_DAYS = 15                                                # ennél régebben látott ár kikerül
 RECHECK_DAYS = 30                                             # nem gyógyszer oldalt ennyi naponta nézünk meg újra
 MAX_BYTES = 20_000_000
