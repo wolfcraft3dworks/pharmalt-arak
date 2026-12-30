@@ -230,6 +230,14 @@ def read_registration(page: Page) -> str | None:
     return registration(labelled[1]) if labelled else None
 
 
+def page_facts(page: Page) -> list:
+    """[név, a termék OGYI-száma, az oldalon szereplő készítménycsaládok, vonalkódok]: ebből letöltés nélkül is párosítható."""
+    text = " ".join(page.text)
+    eans = {str(product.get(key)) for product in page.products for key in ("gtin13", "gtin", "gtin8") if product.get(key)}
+    eans |= set(re.findall(r"EAN\s*:?\s*(\d{13}|\d{8})\b", text))
+    return [page.title[:200], read_registration(page), sorted({f"{kind}{number}" for kind, number, _pack in re.findall(NUMBER, text)}), sorted(eans)]
+
+
 # --------------------------------------------------------------------------- párosítás a gyógyszertörzzsel
 
 def normalize(text: str) -> str:
@@ -291,21 +299,24 @@ class Register:
         return any("".join(words[:length]) in self.brands for length in range(1, 5))
 
     def find(self, page: Page) -> list[str]:
-        """TTT-kódok; több is lehet, ha a törzs azonos kiszerelést többféle csomagolással is tartalmaz."""
-        number = read_registration(page)
-        if number:
-            return self.by_registration.get(number, [])
-        eans = {str(product.get(key)) for product in page.products for key in ("gtin13", "gtin", "gtin8") if product.get(key)}
-        eans |= set(re.findall(r"EAN\s*:?\s*(\d{13}|\d{8})\b", " ".join(page.text)))
-        if len(eans) == 1 and (codes := self.by_ean.get(eans.pop())):
-            return codes
-        name = pack_title(page.title)
-        return self.by_name.get(name) or self._by_family(name, " ".join(page.text))
+        return self.match(*page_facts(page))
 
-    def _by_family(self, title: str, text: str) -> list[str]:
+    def match(self, title: str, number: str | None, families: list[str], eans: list[str]) -> list[str]:
+        """TTT-kódok; több is lehet, ha a törzs azonos kiszerelést többféle csomagolással is tartalmaz."""
+        name = pack_title(title)
+        if number:
+            if number in self.by_registration:
+                return self.by_registration[number]
+            # Új vagy régi csomagolás száma: csak ugyanabban a készítménycsaládban, névre kereshető.
+            own = {code for code, *_ in self.families.get(number.split("/")[0], [])}
+            return [code for code in self.by_name.get(name, []) if code in own] or self._by_family(name, [number.split("/")[0]])
+        if len(eans) == 1 and eans[0] in self.by_ean:
+            return self.by_ean[eans[0]]
+        return self.by_name.get(name) or self._by_family(name, families)
+
+    def _by_family(self, title: str, families: list[str]) -> list[str]:
         """A szám törzse adja a készítménycsaládot; a márkanév, a hatáserősség, a forma és a kiszerelés is egyezzen."""
-        found = {f"{kind}{number}" for kind, number, _pack in re.findall(NUMBER, text)}
-        family = self.families.get(found.pop(), []) if len(found) == 1 else []
+        family = self.families.get(families[0], []) if len(families) == 1 else []
         known = {word for _code, brand, _name, _pack in family for word in brand}
         words = set(title.split())
         matching = [(code, name) for code, brand, name, pack in family
@@ -318,9 +329,14 @@ class Register:
 
 def collect(name: str, source: dict, register: Register, state: dict, today: str, client: Client,
             limit: int = MAX_REQUESTS) -> dict:
-    """state[cím] = [utolsó megtekintés, TTT-kódok, ár, készlet]. Visszaadja az összesítést."""
+    """state[cím] = [utolsó megtekintés, TTT-kódok, ár, készlet, az oldal adatai]. Visszaadja az összesítést."""
     report = {"oldal": 0, "ár": 0, "ár nélküli oldal": 0, "gyanús ár": 0, "hiba": ""}
     origin = source["oldal"].rstrip("/")
+    for url, entry in list(state.items()):
+        if len(entry) < 5:                       # régi bejegyzés az oldal adatai nélkül: újra kell nézni
+            entry[0], entry[1] = (entry[0], entry[1]) if entry[1] else ("", [])
+        else:
+            entry[1] = register.match(*entry[4])
     try:
         data = client.get(f"{origin}/robots.txt")
         if data is None:
@@ -346,19 +362,20 @@ def collect(name: str, source: dict, register: Register, state: dict, today: str
                 continue
             report["oldal"] += 1
             page = Page(data.decode("utf-8", "replace"))
-            codes, price = register.find(page), read_price(page)
+            facts, price = page_facts(page), read_price(page)
+            codes = register.match(*facts)
             if codes and price is None:
                 report["ár nélküli oldal"] += 1
             official = next((register.official[code] for code in codes if register.official.get(code)), None)
             if price and official and not official / 6 <= price <= official * 6:
                 report["gyanús ár"] += 1          # valószínűleg rossz párosítás vagy félreolvasott ár
                 price = None
-            state[url] = [today, codes, price, read_stock(page)]
+            state[url] = [today, codes, price, read_stock(page), facts]
     except Refused as error:
         report["hiba"] = f"az oldal elutasította a gyűjtőt ({error}), ma nem próbálkoztam tovább"
     except ElementTree.ParseError:
         report["hiba"] = "az oldaltérkép hibás"
-    report["ár"] = sum(1 for _day, codes, price, _stock in state.values() if codes and price)
+    report["ár"] = sum(1 for _day, codes, price, *_ in state.values() if codes and price)
     return report
 
 
@@ -368,7 +385,7 @@ def build_prices(sources: dict, states: dict, today: str, register: Register) ->
     prices: dict[str, list] = {}
     for name in sources:
         best: dict[str, list] = {}
-        for url, (day, codes, price, stock) in states.get(name, {}).items():
+        for url, (day, codes, price, stock, *_facts) in states.get(name, {}).items():
             if price and day >= oldest:
                 offer = [name, price, None if stock is None else int(stock), day, url]
                 for code in {twin for code in codes for twin in register.same.get(code, [code])}:   # patikánként egy ajánlat: elöl a kapható, azon belül az olcsóbb

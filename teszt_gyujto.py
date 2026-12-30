@@ -42,6 +42,12 @@ class PageTests(unittest.TestCase):
         self.assertIsNone(g.read_registration(page))
         self.assertEqual(self.register.find(page), [])
 
+    def test_unknown_pack_number_of_a_known_family_falls_back_to_the_name(self):
+        page = g.Page(shop_page("Algopyrin 500 mg filmtabletta 20 db", 3190, "OGYI-T-24234/77"))
+        self.assertEqual(self.register.find(page), ["1"])
+        page = g.Page(shop_page("Panalgorin 500 mg tabletta 20 db", 3190, "OGYI-T-24234/77"))
+        self.assertEqual(self.register.find(page), [])
+
     def test_unknown_registration_number_is_not_matched_by_name(self):
         page = g.Page(shop_page("Algopyrin 500 mg filmtabletta 20 db", 3190, "OGYI-T-99999/01"))
         self.assertEqual(self.register.find(page), [])
@@ -212,6 +218,14 @@ class RunTests(unittest.TestCase):
         self.sources(False)
         self.assertEqual(self.run_once("2027-01-02"), {})
         self.assertEqual(self.asked, [])
+
+    def test_stored_page_facts_are_matched_again_without_download(self):
+        self.pages["/panalgorin-20"] = meta_page("Panalgorin új név 20 db", 1190)
+        self.assertEqual(list(self.run_once("2027-01-01")), ["1"])
+        rows = [*ROWS, ["6", "PANALGORIN ÚJ NÉV", 20, "db", "OGYI-T-01111/01", None, None]]
+        (self.folder / "torzs.json").write_text(json.dumps(rows), "utf-8")
+        self.pages["/panalgorin-20"] = None                              # most nem elérhető
+        self.assertEqual(list(self.run_once("2027-01-02")), ["1", "6"])
 
     def test_vanished_product_is_removed(self):
         self.run_once("2027-01-01")

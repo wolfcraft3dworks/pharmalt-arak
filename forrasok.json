@@ -4,7 +4,7 @@
     "nev": "Patika24",
     "oldal": "https://www.patika24.hu/",
     "oldalterkep": "https://www.patika24.hu/sitemap.xml",
-    "termek_minta": "^https://www\\.patika24\\.hu/(spd/|[^/]+\\.html$)",
+    "termek_minta": "^https://www\\.patika24\\.hu/(spd/|[^/]+$)",
     "atvetel": "Budapest és környéke, személyes átvétel"
   },
   "benu": {
