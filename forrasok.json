@@ -14,5 +14,21 @@
     "oldalterkep": "https://benu.hu/sitemap.xml",
     "termek_minta": "^https://benu\\.hu/products/",
     "atvetel": "országszerte, BENU gyógyszertárakban"
+  },
+  "medicinanet": {
+    "bekapcsolva": true,
+    "nev": "Medicinanet",
+    "oldal": "https://www.medicinanet.hu/",
+    "oldalterkep": "https://www.medicinanet.hu/sitemap.xml",
+    "termek_minta": "^https://www\\.medicinanet\\.hu/(spd/|[^/]+$)",
+    "atvetel": "Budapest, Budaörs és Vác, személyes átvétel"
+  },
+  "kalmia": {
+    "bekapcsolva": true,
+    "nev": "Kalmia",
+    "oldal": "https://kalmia.hu/",
+    "oldalterkep": "https://kalmia.hu/sitemap.xml",
+    "termek_minta": "^https://kalmia\\.hu/(spd/|[^/]+$)",
+    "atvetel": "Budapest és környéke, házhozszállítás"
   }
 }

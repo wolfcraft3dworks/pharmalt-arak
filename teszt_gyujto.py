@@ -37,6 +37,10 @@ class PageTests(unittest.TestCase):
         page = g.Page(shop_page("Algopyrin Neo 20x", 3190, "OGYI-T-24234 / 02", extra="<p>OGYI-T-24234/01 10x, OGYI-T-24234/03 30x</p>"))
         self.assertEqual((self.register.find(page), g.read_price(page), g.read_stock(page)), (["1"], 3190, True))
 
+    def test_other_labels_of_the_registration_number(self):
+        page = g.Page("<h1>X</h1><b>Engedélyszám</b><i>OGYI-T-24234/03</i><p>OGYI-T-24234/02</p>")
+        self.assertEqual(g.read_registration(page), "T24234/3")
+
     def test_several_numbers_without_label_are_not_guessed(self):
         page = g.Page("<h1>Algopyrin</h1><p>OGYI-T-24234/01 OGYI-T-24234/02</p>")
         self.assertIsNone(g.read_registration(page))
@@ -105,7 +109,7 @@ class PageTests(unittest.TestCase):
         self.assertEqual(register.find(g.Page(meta_page("Vigantol 20000 NE/ml cseppek 10ml", 1999))), ["1"])
 
     def test_stock_from_the_cart_area(self):
-        for text, stock in (("hozzáadás a kosárhoz", True), ("Nincs raktáron", False), ("Nem vásárolható!", False), ("", None)):
+        for text, stock in (("hozzáadás a kosárhoz", True), ("Azonnal szállítható kizárólag Budapestre", True), ("Nincs raktáron", False), ("Nem vásárolható!", False), ("", None)):
             page = g.Page(f"<p>Raktáron</p><h1>X</h1><p>{text}</p><p>Ajánlott</p>" + ("<p>Nincs raktáron</p>" if text else ""))
             with self.subTest(text=text):
                 self.assertIs(g.read_stock(page), stock)
@@ -212,6 +216,14 @@ class RunTests(unittest.TestCase):
         self.assertEqual(sum("algo" in path or "ben" in path for path in self.asked), 1)
         self.assertIn("elutasította", (self.folder / "JELENTES.md").read_text("utf-8"))
         self.assertNotIn("1", self.run_once("2027-01-20"))
+
+    def test_a_broken_source_does_not_stop_the_others(self):
+        sources = json.loads((self.folder / "forrasok.json").read_text("utf-8"))
+        broken = {**sources["bolt"], "oldal": "http://127.0.0.1:1/", "oldalterkep": "http://127.0.0.1:1/s"}
+        invalid = {**sources["bolt"], "termek_minta": "("}
+        (self.folder / "forrasok.json").write_text(json.dumps({"rossz": broken, "hibas": invalid, **sources}), "utf-8")
+        self.assertEqual(sorted(self.run_once("2027-01-01")), ["1", "3", "4"])
+        self.assertIn("váratlan hiba", (self.folder / "JELENTES.md").read_text("utf-8"))
 
     def test_disabled_source_disappears(self):
         self.run_once("2027-01-01")

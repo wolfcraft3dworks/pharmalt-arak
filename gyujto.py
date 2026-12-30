@@ -18,6 +18,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ElementTree
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
@@ -210,7 +211,7 @@ def read_stock(page: Page) -> bool | None:
     # A terméknév utáni első jelzés a terméké, a későbbiek már az ajánlott termékeké.
     text = " ".join(page.text[page.after_heading:]).lower()
     signal = re.search(r"(nincs (?:raktáron|készleten)|nem (?:vásárolható|elérhető|rendelhető)\s*!|jelenleg nem (?:elérhető|rendelhető)|elfogyott)"
-                       r"|hozzáadás a kosárhoz|\b(?:raktáron|készleten)\b", text)
+                       r"|hozzáadás a kosárhoz|azonnal szállítható|\b(?:raktáron|készleten)\b", text)
     return None if signal is None else signal[1] is None
 
 
@@ -225,7 +226,7 @@ def registration(text: str) -> str | None:
 
 def read_registration(page: Page) -> str | None:
     """Csak a címkézett szám a terméké: a betegtájékoztató más kiszerelések számát vagy tartományt is írhat."""
-    labelled = re.search(r"OGYI[ -]?(?:kód|szám|nyilvántartási szám)\s*:?\s*(OGYI-T[EN]?-\d+\s*/\s*\d+)(?![\d-])",
+    labelled = re.search(r"(?:OGYI[ -]?(?:kód|szám|nyilvántartási szám)|Engedélyszám)\s*:?\s*(OGYI-T[EN]?-\d+\s*/\s*\d+)(?![\d-])",
                          " ".join(page.text), re.IGNORECASE)
     return registration(labelled[1]) if labelled else None
 
@@ -327,10 +328,13 @@ class Register:
 
 # --------------------------------------------------------------------------- egy forrás
 
+EMPTY_REPORT = {"oldal": 0, "ár": 0, "ár nélküli oldal": 0, "gyanús ár": 0, "hiba": ""}
+
+
 def collect(name: str, source: dict, register: Register, state: dict, today: str, client: Client,
             limit: int = MAX_REQUESTS) -> dict:
     """state[cím] = [utolsó megtekintés, TTT-kódok, ár, készlet, az oldal adatai]. Visszaadja az összesítést."""
-    report = {"oldal": 0, "ár": 0, "ár nélküli oldal": 0, "gyanús ár": 0, "hiba": ""}
+    report = dict(EMPTY_REPORT)
     origin = source["oldal"].rstrip("/")
     for url, entry in list(state.items()):
         if len(entry) < 5:                       # régi bejegyzés az oldal adatai nélkül: újra kell nézni
@@ -424,7 +428,16 @@ def main(folder: Path = FOLDER, delay: float = DELAY, today: str | None = None) 
     state_file = folder / "allapot.json"
     states = json.loads(state_file.read_text("utf-8")) if state_file.exists() else {}
     states = {name: states.get(name, {}) for name in sources}       # kikapcsolt forrás adatai azonnal törlődnek
-    reports = {name: collect(name, source, register, states[name], today, Client(delay)) for name, source in sources.items()}
+
+    def run(name: str) -> dict:
+        try:
+            return collect(name, sources[name], register, states[name], today, Client(delay))
+        except Exception as error:                                   # egy patika hibája ne vigye el a többi árát
+            print(f"{name}: {type(error).__name__}: {error}")
+            return {**EMPTY_REPORT, "hiba": f"váratlan hiba ({type(error).__name__})"}
+
+    with ThreadPoolExecutor(max(1, len(sources))) as pool:           # patikánként külön szál, mindegyik a saját tempójában
+        reports = dict(zip(sources, pool.map(run, sources)))
     prices = build_prices(sources, states, today, register)
     text = summary(reports, prices, register)
     compact = {"ensure_ascii": False, "separators": (",", ":")}
