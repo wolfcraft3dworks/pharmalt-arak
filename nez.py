@@ -14,17 +14,11 @@ def plain(t): return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", r
 def robots(o):
     t = get(o + "/robots.txt"); print("ROBOTS", o, repr(t[:900])); return g.Robots(t)
 
-import json
-st = json.load(open("minta.json"))
-t = get(st[0]); i = t.find("<h1"); print("ARANYHAJO", len(t)); print(re.sub(r"\s+", " ", t[i-200:i+3500])); around(t, r"kosár|\bár\b|\bHUF|,-|price", 14, 120)
-t = get(st[2]); m = re.search(r'(?s)<script type="application/ld\+json">.*?</script>', t); print("TOCOS", m.group(0)[:2500])
-t = get("https://onlinepatikam.hu/vasarlasi-feltetelek-5"); i = t.rfind("Általános szerződési feltételek</"); print("OPATIKAM"); [print(re.sub(r"\s+", " ", t[m.end():m.end()+500])) for m in re.finditer(r"<h1", t)]; around(t, r"<iframe|<embed|\.pdf|<object", 6)
-o = "https://www.gondviselespatika.hu"; t = get(o + "/sitemap.xml"); print("GOND", [u for u in re.findall(r"<loc>(.*?)</loc>", t) if re.search("felt|aszf|szallit|adatv|atvet|rolunk|garancia|jogi|vasarl", u)])
-for p in ("/garancia", "/vasarlasi-feltetelek-5"):
-    t = plain(get(o + p)); print("##", p, len(t)); around(t, r"szerzői|robot|másol|adatbány|automatiz|írásbeli (?:engedély|hozzájár)|személyes(?:en)? átv", 8, 220)
-t = get("https://pirulapatika.hu/sitemap.xml"); urls = re.findall(r"<loc>(.*?)</loc>", t); print("PIRULA", len(urls), [u for u in urls if "adatlap" in u][:8], len([u for u in urls if "adatlap" in u]), re.findall("<lastmod>.*?</lastmod>", t)[:3])
-kodok = json.load(open("kodok.json"))
-for code, others in kodok:
-    u = f"https://pirulapatika.hu/{code}/adatlap"
-    if u not in urls and u.replace("https","http") not in urls: print("nincs a térképen", code); continue
-    t = get(u); print(code, re.findall(r'<meta property="og:title" content="([^"]*)"', t)[:1] or re.findall("<title>(.*?)</title>", t), re.findall(r"font-size: 30px[^>]*>([^<]*)<", t), others); 
+
+for o in ("https://onlinepatikam.hu", "https://www.gondviselespatika.hu"):
+    t = get(o + "/vasarlasi-feltetelek-5"); i = t.find("barat_script"); print("KEZD", o, re.sub(r"\s+", " ", t[i-50:i+700]))
+    for src in re.findall(r"""st\.src\s*=\s*["']([^"']+)""", t[i:i+1500]):
+        src = "https:" + src if src.startswith("//") else src
+        x = get(src); print("SCRIPT", src, len(x))
+        x = x.encode().decode("unicode_escape", "ignore").encode("latin-1", "ignore").decode("utf-8", "ignore") if "\\u00" in x else x
+        q = plain(x); print(len(q), q[:300]); around(q, r"szerzői|robot|másol|adatbány|automatiz|írásbeli (?:engedély|hozzájár|bele)|kereskedelmi cél|felhasznál(?:ása|ni)? (?:csak|kizár|tilos)|tilos", 16, 260); around(q, r"személyes(?:en)? átv", 5, 200)
