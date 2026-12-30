@@ -269,6 +269,7 @@ class Register:
         self.official = {row[0]: row[6] for row in rows}
         self.brands = set()
         self.families: dict[str, list[tuple]] = {}
+        same: dict[tuple, list[str]] = {}          # azonos név, kiszerelés és készítménycsalád: csak a csomagolás más
         for code, name, size, unit, number, ean, _price_huf in rows:
             if registration(number or ""):
                 self.by_registration.setdefault(registration(number), []).append(code)
@@ -279,6 +280,9 @@ class Register:
                 self.by_ean.setdefault(ean, []).append(code)
             self.by_name.setdefault(f"{normalize(name)} {size:g} {unit}", []).append(code)
             self.brands.add(normalize(name).split()[0])
+            family = (registration(number or "") or number or code).split("/")[0]
+            same.setdefault((normalize(name), size, unit, family), []).append(code)
+        self.same = {code: codes for codes in same.values() for code in codes}
 
     def may_be_medicine(self, url: str) -> bool:
         """A cím alapján előszűr, hogy ne kelljen minden kozmetikumot letölteni."""
@@ -358,7 +362,7 @@ def collect(name: str, source: dict, register: Register, state: dict, today: str
     return report
 
 
-def build_prices(sources: dict, states: dict, today: str) -> dict:
+def build_prices(sources: dict, states: dict, today: str, register: Register) -> dict:
     """Az alkalmazások által letöltött fájl: TTT-kód -> [[forrás, ár, készlet, nap, cím], …], ár szerint."""
     oldest = (datetime.fromisoformat(today) - timedelta(days=KEEP_DAYS)).date().isoformat()
     prices: dict[str, list] = {}
@@ -367,7 +371,7 @@ def build_prices(sources: dict, states: dict, today: str) -> dict:
         for url, (day, codes, price, stock) in states.get(name, {}).items():
             if price and day >= oldest:
                 offer = [name, price, None if stock is None else int(stock), day, url]
-                for code in codes:            # patikánként egy ajánlat: elöl a kapható, azon belül az olcsóbb
+                for code in {twin for code in codes for twin in register.same.get(code, [code])}:   # patikánként egy ajánlat: elöl a kapható, azon belül az olcsóbb
                     if code not in best or _rank(offer) < _rank(best[code]):
                         best[code] = offer
         for code, offer in best.items():
@@ -404,7 +408,7 @@ def main(folder: Path = FOLDER, delay: float = DELAY, today: str | None = None) 
     states = json.loads(state_file.read_text("utf-8")) if state_file.exists() else {}
     states = {name: states.get(name, {}) for name in sources}       # kikapcsolt forrás adatai azonnal törlődnek
     reports = {name: collect(name, source, register, states[name], today, Client(delay)) for name, source in sources.items()}
-    prices = build_prices(sources, states, today)
+    prices = build_prices(sources, states, today, register)
     text = summary(reports, prices, register)
     compact = {"ensure_ascii": False, "separators": (",", ":")}
     state_file.write_text(json.dumps(states, **compact), "utf-8")

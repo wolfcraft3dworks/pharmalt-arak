@@ -127,6 +127,17 @@ class PageTests(unittest.TestCase):
             self.assertEqual(self.register.may_be_medicine(url), expected, url)
 
 
+class SameProductTests(unittest.TestCase):
+    def test_all_packagings_of_the_same_medicine_share_the_offers(self):
+        register = g.Register(ROWS)
+        sources = {name: {"nev": name, "oldal": "", "atvetel": ""} for name in "ab"}
+        states = {"a": {"u1": ["2027-01-01", ["3"], 1190, True]}, "b": {"u2": ["2027-01-01", ["4"], 749, True]}}
+        prices = g.build_prices(sources, states, "2027-01-01", register)["arak"]
+        self.assertEqual(prices["3"], [["b", 749, 1, "2027-01-01", "u2"], ["a", 1190, 1, "2027-01-01", "u1"]])
+        self.assertEqual(prices["3"], prices["4"])
+        self.assertEqual(len(prices), 2)
+
+
 class RunTests(unittest.TestCase):
     def setUp(self):
         self.pages, self.asked, self.refuse = {}, [], False
@@ -182,7 +193,8 @@ class RunTests(unittest.TestCase):
     def test_full_run(self):
         prices = self.run_once("2027-01-01")
         self.assertEqual(prices, {"1": [["bolt", 3190, 1, "2027-01-01", self.origin + "/algopyrin-20"]],
-                                  "3": [["bolt", 1190, 0, "2027-01-01", self.origin + "/panalgorin-20"]]})
+                                  "3": [["bolt", 1190, 0, "2027-01-01", self.origin + "/panalgorin-20"]],
+                                  "4": [["bolt", 1190, 0, "2027-01-01", self.origin + "/panalgorin-20"]]})
         self.assertNotIn("/nivea", self.asked)
         self.assertNotIn("/tiltott/algopyrin", self.asked)
         self.assertIn("| bolt | 3 | 2 | 0 | 1 | – |", (self.folder / "JELENTES.md").read_text("utf-8"))
