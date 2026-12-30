@@ -30,5 +30,29 @@
     "oldalterkep": "https://kalmia.hu/sitemap.xml",
     "termek_minta": "^https://kalmia\\.hu/(spd/|[^/]+$)",
     "atvetel": "Budapest és környéke, házhozszállítás"
+  },
+  "patika1": {
+    "bekapcsolva": true,
+    "nev": "Patika1",
+    "oldal": "https://patika1.hu/",
+    "oldalterkep": "https://patika1.hu/sitemap.xml",
+    "termek_minta": "^https://patika1\\.hu/(spd/|[^/]+$)",
+    "atvetel": "Hajdúböszörmény, személyes átvétel"
+  },
+  "aranyhajo": {
+    "bekapcsolva": true,
+    "nev": "Aranyhajó Patika",
+    "oldal": "https://www.aranyhajo-patika.hu/",
+    "oldalterkep": "https://www.aranyhajo-patika.hu/sitemap.xml",
+    "termek_minta": "^https://www\\.aranyhajo-patika\\.hu/[^/]+$",
+    "atvetel": "Győr, személyes átvétel"
+  },
+  "tocos": {
+    "bekapcsolva": true,
+    "nev": "Tócós Patika",
+    "oldal": "https://tocospatika.hu/",
+    "oldalterkep": "https://tocospatika.hu/sitemap.xml",
+    "termek_minta": "^https://tocospatika\\.hu/adatlap/",
+    "atvetel": "Debrecen, házhozszállítás"
   }
 }

@@ -210,8 +210,8 @@ def read_stock(page: Page) -> bool | None:
             return False
     # A terméknév utáni első jelzés a terméké, a későbbiek már az ajánlott termékeké.
     text = " ".join(page.text[page.after_heading:]).lower()
-    signal = re.search(r"(nincs (?:raktáron|készleten)|nem (?:vásárolható|elérhető|rendelhető)\s*!|jelenleg nem (?:elérhető|rendelhető)|elfogyott)"
-                       r"|hozzáadás a kosárhoz|azonnal szállítható|\b(?:raktáron|készleten)\b", text)
+    signal = re.search(r"(nincs (?:raktáron|készleten)|raktárkészlet:?\s*nincs|nem (?:vásárolható|elérhető|rendelhető)\s*!|jelenleg nem (?:elérhető|rendelhető)|elfogyott)"
+                       r"|hozzáadás a kosárhoz|azonnal szállítható|raktárkészlet:?\s*van|\b(?:raktáron|készleten)\b", text)
     return None if signal is None else signal[1] is None
 
 
@@ -318,7 +318,9 @@ class Register:
 
     def may_be_medicine(self, url: str) -> bool:
         """A cím alapján előszűr, hogy ne kelljen minden kozmetikumot letölteni."""
-        words = normalize(urllib.parse.unquote(urllib.parse.urlsplit(url).path.rsplit("/", 1)[-1]).replace("-", " ").replace(".html", "")).split()
+        words = normalize(urllib.parse.unquote(urllib.parse.urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]).replace("-", " ").replace(".html", "")).split()
+        if words and re.fullmatch(r"(?:cv)?\d{4,}|cv", words[0]):            # cikkszám a név előtt
+            words = words[2 if words[0] == "cv" else 1:]
         # ben-u-ron a címben három szó, a törzsben egy
         return any("".join(words[:length]) in self.brands for length in range(1, 5))
 

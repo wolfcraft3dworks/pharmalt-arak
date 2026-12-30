@@ -135,7 +135,7 @@ class PageTests(unittest.TestCase):
         self.assertEqual(register.find(g.Page(meta_page("Vigantol 20000 NE/ml cseppek 10ml", 1999))), ["1"])
 
     def test_stock_from_the_cart_area(self):
-        for text, stock in (("hozzáadás a kosárhoz", True), ("Azonnal szállítható kizárólag Budapestre", True), ("Nincs raktáron", False), ("Nem vásárolható!", False), ("", None)):
+        for text, stock in (("hozzáadás a kosárhoz", True), ("Azonnal szállítható kizárólag Budapestre", True), ("Raktárkészlet: VAN", True), ("Raktárkészlet: NINCS", False), ("Nincs raktáron", False), ("Nem vásárolható!", False), ("", None)):
             page = g.Page(f"<p>Raktáron</p><h1>X</h1><p>{text}</p><p>Ajánlott</p>" + ("<p>Nincs raktáron</p>" if text else ""))
             with self.subTest(text=text):
                 self.assertIs(g.read_stock(page), stock)
@@ -159,7 +159,8 @@ class PageTests(unittest.TestCase):
 
     def test_prefilter_by_address(self):
         for url, expected in (("https://x.hu/products/algopyrin-500-mg", True), ("https://x.hu/ben-u-ron-500mg.html", True),
-                              ("https://x.hu/nivea-krem", False)):
+                              ("https://x.hu/nivea-krem", False),
+                              ("https://x.hu/cv67556-algopyrin-500-mg", True), ("https://x.hu/adatlap/algopyrin-500-mg--20x/", True)):
             self.assertEqual(self.register.may_be_medicine(url), expected, url)
 
 
