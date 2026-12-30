@@ -27,7 +27,7 @@ FOLDER = Path(__file__).parent
 DELAY = float(os.environ.get("SZUNET", "2"))                  # másodperc két kérés között
 MAX_REQUESTS = int(os.environ.get("KERES_LIMIT", "3500"))     # forrásonként és futásonként, kb. két óra
 KEEP_DAYS = 15                                                # ennél régebben látott ár kikerül
-RECHECK_DAYS = 30                                             # nem gyógyszer oldalt ennyi naponta nézünk meg újra
+RECHECK_DAYS = 30                                             # nem gyógyszer vagy ár nélküli oldalt ennyi naponta nézünk meg újra
 MAX_BYTES = 20_000_000
 
 
@@ -426,7 +426,7 @@ def collect(name: str, source: dict, register: Register, state: dict, today: str
         recheck = (datetime.fromisoformat(today) - timedelta(days=RECHECK_DAYS)).date().isoformat()
         # Elöl a már ismert gyógyszerek (a legrégebben látott az első), utána az új oldalak.
         queue = sorted((url for url in dict.fromkeys(pages)
-                        if url not in state or state[url][1] or state[url][0] < recheck),
+                        if url not in state or (state[url][1] and state[url][2]) or state[url][0] < recheck),
                        key=lambda url: (not state.get(url, ["", []])[1], state.get(url, [""])[0]))
         for url in queue[:max(0, limit - client.count)]:
             data = client.get(url)

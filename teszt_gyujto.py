@@ -281,6 +281,15 @@ class RunTests(unittest.TestCase):
         self.pages["/panalgorin-20"] = None                              # most nem elérhető
         self.assertEqual(list(self.run_once("2027-01-02")), ["1", "6"])
 
+    def test_page_without_price_is_rechecked_monthly(self):
+        self.pages["/panalgorin-20"] = "<h1>Panalgorin</h1><p>OGYI kód</p><p>OGYI-T-04536/02</p>"
+        self.run_once("2027-01-01")
+        self.run_once("2027-01-08")
+        self.assertIn("/algopyrin-20", self.asked)
+        self.assertNotIn("/panalgorin-20", self.asked)
+        self.run_once("2027-02-05")
+        self.assertIn("/panalgorin-20", self.asked)
+
     def test_vanished_product_is_removed(self):
         self.run_once("2027-01-01")
         self.pages["/s1.xml.gz"] = self.pages["/s1.xml.gz"][:0] + gzip.compress(
